@@ -1,8 +1,63 @@
 import { Knowledge } from "../models/Knowledge.js";
-import { embedTexts } from "./embedding.service.js";
+import { embedTexts, getEmbeddingModel } from "./embedding.service.js";
+import { PDFParse } from "pdf-parse";
+import { chunkHash, deriveKeywords } from "../utils/textUtils.js";
+import { logger } from "../utils/logger.js";
 
 const MAX_WORDS = 400;
 const OVERLAP_WORDS = 50;
+
+// Fetch with timeout + one retry — Wikipedia/URL seeding must not hang or die on
+// a single transient failure. (Production hardening of the ingest adapters.)
+async function fetchRetry(url, retries = 1) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    } catch (err) {
+      if (attempt === retries) throw err;
+      logger.warn({ event: "ingest.fetch_retry", attempt: attempt + 1, url });
+    }
+  }
+}
+
+/**
+ * Builds the final Knowledge document: chunk hash (dedup), keywords (indexed
+ * keyword retrieval) and embeddingModel (detect stale/mismatched vectors).
+ */
+function buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, embedding }, suffix = {}) {
+  return {
+    chunk,
+    topic,
+    domain,
+    source,
+    sourceUrl,
+    embedding,
+    personaRelevance,
+    chunkHash: chunkHash(chunk),
+    keywords: deriveKeywords(chunk),
+    embeddingModel: getEmbeddingModel(),
+    ...suffix,
+  };
+}
+
+/**
+ * Idempotent insert: same chunk text → same chunkHash → unique sparse index
+ * blocks the duplicate. ordered:false lets the non-duplicates insert anyway.
+ * Returns how many actually stored vs how many were skipped as duplicates.
+ */
+async function insertDedupe(docs) {
+  try {
+    const stored = await Knowledge.insertMany(docs, { ordered: false });
+    return { stored: stored.length, skipped: docs.length - stored.length };
+  } catch (err) {
+    if (err.name === "MongoBulkWriteError" || err.code === 11000 || err.writeErrors?.length) {
+      const stored = err.result?.insertedDocs?.length ?? docs.length - (err.writeErrors?.length ?? 0);
+      logger.info({ event: "ingest.dedupe_skipped", duplicates: docs.length - stored });
+      return { stored, skipped: docs.length - stored };
+    }
+    throw err;
+  }
+}
 
 export function chunkText(text, maxWords = MAX_WORDS, overlap = OVERLAP_WORDS) {
   const words = text.trim().split(/\s+/);
@@ -27,23 +82,17 @@ export async function ingestDocument({ text, topic, domain, source, sourceUrl, p
   const chunks = chunkText(text);
   const embeddings = await embedTexts(chunks);
 
-  const docs = chunks.map((chunk, i) => ({
-    chunk,
-    topic,
-    domain,
-    source,
-    sourceUrl,
-    embedding: embeddings[i],
-    personaRelevance,
-  }));
+  const docs = chunks.map((chunk, i) =>
+    buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, embedding: embeddings[i] })
+  );
 
-  await Knowledge.insertMany(docs);
-  return { chunks: chunks.length };
+  const { stored, skipped } = await insertDedupe(docs);
+  return { chunks: stored, skipped };
 }
 
 export async function seedFromWikipedia({ topic, domain, personaRelevance = [] }) {
   const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`;
-  const response = await fetch(url);
+  const response = await fetchRetry(url);
   if (!response.ok) throw new Error(`Wikipedia fetch failed: ${response.status}`);
 
   const data = await response.json();
@@ -61,7 +110,7 @@ export async function seedFromWikipedia({ topic, domain, personaRelevance = [] }
 }
 
 export async function seedFromUrl({ url, domain, topic, personaRelevance = [] }) {
-  const response = await fetch(url);
+  const response = await fetchRetry(url);
   if (!response.ok) throw new Error(`URL fetch failed: ${response.status}`);
 
   const html = await response.text();
@@ -88,5 +137,61 @@ export async function getKnowledgeStats() {
     { $group: { _id: "$domain", count: { $sum: 1 } } },
     { $sort: { count: -1 } },
   ]);
-  return { total, byDomain };
+  // Which embedding engines produced the stored vectors — a mixed split is the
+  // signal that a re-embed is due (e.g. old hash vectors alongside new minilm ones).
+  const byEmbeddingModel = await Knowledge.aggregate([
+    { $group: { _id: "$embeddingModel", count: { $sum: 1 } } },
+    { $sort: { count: -1 } },
+  ]);
+  return { total, byDomain, byEmbeddingModel };
+}
+
+// Purge knowledge — re-seeding after an embedding-model switch (hash → minilm)
+// must delete mismatched vectors first. Optional domain filter.
+export async function purgeKnowledge({ domain = null } = {}) {
+  const filter = domain ? { domain } : {};
+  const result = await Knowledge.deleteMany(filter);
+  return { deleted: result.deletedCount, domain: domain ?? "all" };
+}
+
+// PDF ingestion: extract per-page text → chunk → embed → store
+// Source label: who wrote/provided the PDF (e.g. "WHO Report 2024")
+export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF document", sourceUrl = "", personaRelevance = [] }) {
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const result = await parser.getText();
+    const pages = (result.pages || [])
+      .map((p) => (p.text || "").replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+
+    if (!pages.length) throw new Error("No extractable text found in PDF (scanned images are not supported)");
+
+    // Chunk per-page, tagging each chunk with its page number in the source label
+    const docs = [];
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+      const pageText = pages[pageIndex];
+      const chunks = chunkText(pageText, 300, 50).filter((c) => c.trim().length > 80);
+      if (!chunks.length) continue;
+      const embeddings = await embedTexts(chunks);
+      chunks.forEach((chunk, i) => {
+        docs.push(
+          buildDoc({
+            chunk,
+            topic,
+            domain,
+            source: pages.length > 1 ? `${source} (p.${pageIndex + 1})` : source,
+            sourceUrl: sourceUrl || "",
+            personaRelevance,
+            embedding: embeddings[i],
+          })
+        );
+      });
+    }
+
+    if (!docs.length) throw new Error("Pages too short to chunk");
+    const { stored, skipped } = await insertDedupe(docs);
+    return { chunks: stored, skipped, pages: result.total };
+  } finally {
+    await parser.destroy().catch(() => {});
+  }
 }

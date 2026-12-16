@@ -1,0 +1,182 @@
+[
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Human carbon emissions are the main driver of global warming",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Scientists agree the planet has warmed over the last century",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Extreme weather events are becoming more frequent because of warming",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Greenhouse gases in the atmosphere trap heat from the sun",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Melting ice sheets and rising seas are proof temperatures are rising",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Global surface temperature records show steady increase since industrial times",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Carbon dioxide concentration has never been this high in human history",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Fossil fuel burning is the primary source of emissions worldwide",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Ocean temperatures have risen steadily in recent decades",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "climate change",
+    "personality": "scientist",
+    "query": "Climate models predict more severe droughts and floods in coming years",
+    "topicToken": "climate"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Vaccines train the immune system to recognize dangerous pathogens",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Immunization programs have wiped out deadly childhood diseases",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Herd immunity protects people who cannot be vaccinated",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Vaccine preventable illnesses kill millions before immunization existed",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Smallpox was eradicated through a worldwide vaccination campaign",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Side effects of modern immunizations are rare and usually mild",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Measles outbreaks return when immunization rates drop in a region",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Booster doses restore protection as antibody levels fall over time",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "Clinical trials test every shot before approval is granted",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "vaccines",
+    "personality": "doctor",
+    "query": "The immune response builds memory cells after vaccination",
+    "topicToken": "vaccin"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Raising the pay floor reduces poverty for full time workers",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Some economists argue higher wage floors increase unemployment",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Low income families spend more of every extra dollar they receive",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Wage laws exist in most developed economies today",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Small businesses struggle with sudden increases in labor costs",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Inflation eats into gains from statutory pay increases",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Labor markets set wages below what workers need to live",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "minimum wage",
+    "personality": "economist",
+    "query": "Studies show modest employment effects from recent wage hikes",
+    "topicToken": "minimum wage"
+  },
+  {
+    "topic": "mohit resume",
+    "personality": "journalist",
+    "query": "Tell me about the candidates skills and experience",
+    "topicToken": "resume"
+  },
+  {
+    "topic": "mohit resume",
+    "personality": "journalist",
+    "query": "What projects and education does the candidate have",
+    "topicToken": "resume"
+  }
+]

@@ -3,11 +3,13 @@ import { useState, useRef, useCallback, useEffect } from "react";
 export function useSpeechSynthesis() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const utteranceRef = useRef(null);
+  const resumeIntervalRef = useRef(null);
 
   const isSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
   useEffect(() => {
     return () => {
+      clearInterval(resumeIntervalRef.current);
       if (isSupported) window.speechSynthesis.cancel();
     };
   }, [isSupported]);
@@ -25,6 +27,7 @@ export function useSpeechSynthesis() {
   const speak = useCallback(
     (text) => {
       if (!isSupported || !text) return;
+      clearInterval(resumeIntervalRef.current);
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       const voice = getEnglishVoice();
@@ -42,6 +45,7 @@ export function useSpeechSynthesis() {
       const resumeInterval = setInterval(() => {
         if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       }, 10000);
+      resumeIntervalRef.current = resumeInterval;
       utterance.onend = () => {
         setIsSpeaking(false);
         clearInterval(resumeInterval);
@@ -56,6 +60,7 @@ export function useSpeechSynthesis() {
 
   const stop = useCallback(() => {
     if (!isSupported) return;
+    clearInterval(resumeIntervalRef.current);
     window.speechSynthesis.cancel();
     setIsSpeaking(false);
   }, [isSupported]);

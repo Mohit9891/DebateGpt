@@ -1,0 +1,6 @@
+import { useRef, useState } from 'react';
+import { UploadCloud, FileText, X } from 'lucide-react';
+export default function UploadZone({ file, onFile, disabled }) {
+  const ref = useRef(null); const [dragging, setDragging] = useState(false);
+  return <div className={`upload-zone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (!disabled) onFile(e.dataTransfer.files[0]); }}><input ref={ref} type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" aria-label="Choose a research document" onChange={e => onFile(e.target.files[0])} disabled={disabled}/>{file ? <><FileText size={35}/><h3>{file.name}</h3><p>{(file.size / 1024).toFixed(0)} KB · ready to upload</p><button type="button" className="text-btn" disabled={disabled} onClick={() => { onFile(null); ref.current.value = ''; }}><X size={15}/> Remove selected file</button></> : <><UploadCloud size={40} strokeWidth={1.4}/><h3>Drop a little knowledge here.</h3><p>Drag a document here, or choose one from your device.</p><button type="button" className="btn secondary" disabled={disabled} onClick={() => ref.current.click()}>Browse files</button><small>PDF up to 15 MB · TXT / MD up to 500 KB</small></>}</div>;
+}

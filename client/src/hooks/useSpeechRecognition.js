@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 
 const SpeechRecognitionCtor =
   typeof window !== "undefined"
@@ -14,12 +14,23 @@ export function useSpeechRecognition({ lang = "en-US" } = {}) {
 
   const isSupported = Boolean(SpeechRecognitionCtor);
 
+  useEffect(() => () => {
+    const rec = recognitionRef.current;
+    callbackRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try { rec.abort(); } catch { /* Already stopped. */ }
+    }
+  }, []);
+
   const startListening = useCallback(
     (onFinalTranscript) => {
       if (!SpeechRecognitionCtor) return;
 
       // Stop any existing instance
-      try { recognitionRef.current?.abort(); } catch {}
+      try { recognitionRef.current?.abort(); } catch { /* Already stopped. */ }
 
       callbackRef.current = onFinalTranscript || null;
       finalTextRef.current = "";
@@ -84,7 +95,7 @@ export function useSpeechRecognition({ lang = "en-US" } = {}) {
     console.log("[STT] stopListening called");
     try {
       rec.stop();
-    } catch {}
+    } catch { /* Already stopped. */ }
     // onend will fire the callback
   }, []);
 

@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from "react";
 import { authApi, getSessionId } from "../api/client.js";
 
@@ -5,11 +6,10 @@ export const AuthContext = createContext({ user: null, loading: true });
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('debate_jwt')));
 
   useEffect(() => {
     if (!localStorage.getItem("debate_jwt")) {
-      setLoading(false);
       return;
     }
     authApi.me()

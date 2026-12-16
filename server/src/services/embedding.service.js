@@ -1,10 +1,20 @@
 let extractor = null;
 let localFailed = false;
+// Which engine actually produced the last embeddings: "minilm" | "hash" | "none".
+// Knowledge documents store embeddingModel from this so stale vectors are detectable.
+let activeModel = "none";
 
 async function getExtractor() {
   if (extractor || localFailed) return extractor;
   try {
-    const { pipeline } = await import("@xenova/transformers");
+    const { pipeline, env: tfenv } = await import("@xenova/transformers");
+    // Optional: free HuggingFace token avoids 401 on model download (rate limits / private mirrors)
+    const token = process.env.HF_TOKEN;
+    if (token) {
+      tfenv.accessToken = token; // newer transformers.js
+      tfenv.access_token = token; // older spellings
+      console.log("[Embeddings] HF_TOKEN found — authenticated model download");
+    }
     console.log("[Embeddings] loading local model Xenova/all-MiniLM-L6-v384...");
     extractor = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v384");
     console.log("[Embeddings] local model ready (384-dim, free, no API key)");
@@ -45,6 +55,7 @@ function hashEmbed(text) {
 export async function embedTexts(texts) {
   if (!texts?.length) return [];
   const ext = await getExtractor();
+  activeModel = ext ? "minilm" : "hash";
   if (!ext) return texts.map((t) => hashEmbed(t.slice(0, 2000)));
   const results = [];
   for (const text of texts) {
@@ -60,3 +71,4 @@ export async function embedText(text) {
 }
 
 export const EMBEDDING_DIMS = 384;
+export const getEmbeddingModel = () => activeModel;

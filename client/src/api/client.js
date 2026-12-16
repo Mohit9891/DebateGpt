@@ -1,5 +1,27 @@
 const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
+export const knowledgeApi = {
+  stats: () => api('/api/knowledge/stats'),
+  ingest: data => api('/api/knowledge/ingest', { method: 'POST', body: JSON.stringify(data) }),
+  uploadPdf: (form, onProgress) => new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${BASE}/api/knowledge/ingest-pdf`);
+    xhr.setRequestHeader('Authorization', `Bearer ${getToken() || ''}`);
+    xhr.setRequestHeader('X-Session-Id', getSessionId());
+    xhr.timeout = 180000;
+    xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100)); };
+    xhr.onload = () => {
+      let result;
+      try { result = JSON.parse(xhr.responseText); } catch { reject(new Error('The server returned an unreadable response.')); return; }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(result);
+      else reject(new Error(result.error || 'Upload failed.'));
+    };
+    xhr.onerror = () => reject(new Error('Network error. Check your connection and try again.'));
+    xhr.ontimeout = () => reject(new Error('Processing timed out. The server may still be processing this upload. Check knowledge statistics before retrying.'));
+    xhr.send(form);
+  }),
+};
+
 export function getSessionId() {
   let id = localStorage.getItem("debate_session_id");
   if (!id) {

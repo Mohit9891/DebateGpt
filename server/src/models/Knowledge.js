@@ -33,7 +33,8 @@ const knowledgeSchema = new mongoose.Schema(
     },
     sourceUrl: {
       type: String,
-      required: true,
+      required: false,
+      default: "",
       trim: true,
     },
     embedding: {
@@ -45,6 +46,25 @@ const knowledgeSchema = new mongoose.Schema(
       },
     },
     personaRelevance: {
+      type: [String],
+      default: [],
+    },
+    // Which engine produced the embedding — "minilm" | "hash". Critical for safe
+    // re-embedding: vectors from different models live in incompatible spaces.
+    embeddingModel: {
+      type: String,
+      enum: ["minilm", "hash"],
+      default: "hash",
+    },
+    // sha1 of normalized chunk text — unique sparse index makes re-ingest idempotent
+    // (same chunk → same hash → insert skipped, no duplicates on re-seeding)
+    chunkHash: {
+      type: String,
+      default: "",
+    },
+    // Indexed content-word list for fast keyword-fallback retrieval
+    // (replaces slow regex $or scans over `chunk`)
+    keywords: {
       type: [String],
       default: [],
     },
@@ -60,5 +80,7 @@ const knowledgeSchema = new mongoose.Schema(
 
 knowledgeSchema.index({ topic: 1, domain: 1 });
 knowledgeSchema.index({ domain: 1, personaRelevance: 1 });
+knowledgeSchema.index({ domain: 1, keywords: 1 });
+knowledgeSchema.index({ chunkHash: 1 }, { unique: true, sparse: true });
 
 export const Knowledge = mongoose.model("Knowledge", knowledgeSchema);

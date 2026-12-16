@@ -1,41 +1,21 @@
-import { Routes, Route } from "react-router-dom";
-import Navbar from "./components/Navbar";
-import Footer from "./components/Footer";
-
-// Pages
-import Home from "./pages/Home";
-import DebateSetup from "./pages/DebateSetup";
-import DebateChat from "./pages/DebateChat";
-import ArgumentSummary from "./pages/ArgumentSummary";
-import Feedback from "./pages/Feedback";
-import History from "./pages/History";
-import NotFound from "./pages/NotFound";
-import Login from "./pages/Login";
-import Analytics from "./pages/Analytics";
-import ProtectedRoute from "./components/ProtectedRoute";
-
-function App() {
-  return (
-    <>
-      <Navbar />
-      <Routes>
-        {/* PUBLIC: try DebateGPT without login */}
-        <Route path="/" element={<Home />} />
-        <Route path="/setup" element={<DebateSetup />} />
-        <Route path="/chat" element={<DebateChat />} />
-        <Route path="/chat/:id" element={<DebateChat />} />
-        <Route path="/feedback" element={<Feedback />} />
-        <Route path="/login" element={<Login />} />
-        {/* LOGIN REQUIRED: summaries, history, analytics */}
-        <Route path="/summary" element={<ProtectedRoute><ArgumentSummary /></ProtectedRoute>} />
-        <Route path="/summary/:id" element={<ProtectedRoute><ArgumentSummary /></ProtectedRoute>} />
-        <Route path="/history" element={<ProtectedRoute><History /></ProtectedRoute>} />
-        <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-      <Footer />
-    </>
-  );
+import { Routes, Route } from 'react-router-dom';
+import AppShell from './layouts/AppShell';
+import Home from './pages/Home';
+import Dashboard from './pages/Dashboard';
+import DebateSetup from './pages/DebateSetup';
+import DebateChat from './pages/DebateChat';
+import Personas from './pages/Personas';
+import Research from './pages/Research';
+import Library from './pages/Library';
+import Pricing from './pages/Pricing';
+import Settings from './pages/Settings';
+import History from './pages/History';
+import Login from './pages/Login';
+import ArgumentSummary from './pages/ArgumentSummary';
+import Feedback from './pages/Feedback';
+import NotFound from './pages/NotFound';
+import ProtectedRoute from './components/ProtectedRoute';
+import { WorkspaceProvider } from './context/WorkspaceContext';
+export default function App() {
+  return <WorkspaceProvider><Routes><Route path="/" element={<Home/>}/><Route element={<AppShell/>}><Route path="/dashboard" element={<Dashboard/>}/><Route path="/setup" element={<DebateSetup/>}/><Route path="/chat" element={<DebateChat/>}/><Route path="/chat/:id" element={<DebateChat/>}/><Route path="/personas" element={<Personas/>}/><Route path="/research" element={<ProtectedRoute><Research/></ProtectedRoute>}/><Route path="/library" element={<Library/>}/><Route path="/pricing" element={<Pricing/>}/><Route path="/settings" element={<Settings/>}/><Route path="/history" element={<ProtectedRoute><History/></ProtectedRoute>}/><Route path="/login" element={<Login/>}/><Route path="/analytics" element={<ProtectedRoute><Dashboard/></ProtectedRoute>}/><Route path="/summary" element={<ProtectedRoute><ArgumentSummary/></ProtectedRoute>}/><Route path="/summary/:id" element={<ProtectedRoute><ArgumentSummary/></ProtectedRoute>}/><Route path="/feedback" element={<Feedback/>}/><Route path="*" element={<NotFound/>}/></Route></Routes></WorkspaceProvider>;
 }
-
-export default App;

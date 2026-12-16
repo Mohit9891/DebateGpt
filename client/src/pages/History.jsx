@@ -1,49 +1,12 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { debatesApi } from "../api/client.js";
-
-const History = () => {
-  const navigate = useNavigate();
-  const [debates, setDebates] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    debatesApi.list()
-      .then(setDebates)
-      .catch((e) => {
-        if (e.loginRequired) navigate(`/login?next=${encodeURIComponent("/history")}`);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) return <p style={{ textAlign: "center", padding: 60, color: "#6b7280" }}>Loading history...</p>;
-
-  if (debates.length === 0) {
-    return (
-      <div style={{ textAlign: "center", padding: "80px 24px" }}>
-        <p style={{ color: "#6b7280", marginBottom: 16 }}>No saved debates yet. They appear here once MongoDB is connected.</p>
-        <Link to="/setup" style={{ padding: "10px 24px", background: "#111827", color: "#fff", borderRadius: 6, textDecoration: "none", fontWeight: 600 }}>Start a Debate</Link>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ maxWidth: 720, margin: "0 auto", padding: "40px 24px 80px" }}>
-      <h1 style={{ fontSize: "1.5rem", fontWeight: 700, marginBottom: 20 }}>Debate History</h1>
-      {debates.map((d) => (
-        <div key={d._id} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: "14px 18px", marginBottom: 12 }}>
-          <div style={{ fontWeight: 700 }}>{d.topic}</div>
-          <div style={{ fontSize: "0.8rem", color: "#6b7280", margin: "4px 0 10px" }}>
-            vs {d.personalityId} · {d.stance} · {d.status} · {new Date(d.createdAt).toLocaleString()}
-          </div>
-          <div style={{ display: "flex", gap: 12 }}>
-            <Link to={`/chat/${d._id}`} style={{ fontSize: "0.85rem", fontWeight: 600 }}>Continue</Link>
-            <Link to={`/summary/${d._id}`} style={{ fontSize: "0.85rem", fontWeight: 600 }}>Summary</Link>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-};
-
-export default History;
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Plus } from 'lucide-react';
+import { debatesApi } from '../api/client';
+import { useRemote } from '../hooks/useRemote';
+import { useWorkspace } from '../context/WorkspaceContext';
+import { DebateCard, EmptyState, ErrorNotice, LoadingSkeleton, PageHeader, SearchBar } from '../components/ui';
+export default function History() {
+  const [params] = useSearchParams(); const [query, setQuery] = useState(params.get('q') || ''); const [status, setStatus] = useState('all'); const [date, setDate] = useState(''); const [persona, setPersona] = useState('all'); const remote = useRemote(debatesApi.list); const { data, toggleBookmark } = useWorkspace();
+  const debates = (remote.data || []).filter(d => d.topic.toLowerCase().includes(query.toLowerCase()) && (persona === 'all' || d.personalityId === persona) && (!date || new Date(d.createdAt) >= new Date(date)) && (status === 'all' || (status === 'saved' ? data.bookmarks?.some(b => b._id === d._id) : d.status === status)));
+  return <><PageHeader title="Your ideas, in good company." subtitle="Revisit an argument. Pick up a conversation. See how your thinking evolves."><Link className="btn" to="/setup"><Plus size={18}/> New debate</Link></PageHeader><div className="tabs" role="group" aria-label="Debate status">{[['all', 'All debates'], ['active', 'In progress'], ['ended', 'Completed'], ['saved', 'Bookmarked']].map(([v, t]) => <button key={v} className={status === v ? 'active' : ''} onClick={() => setStatus(v)}>{t}</button>)}</div><div className="filter-bar"><SearchBar value={query} onChange={e => setQuery(e.target.value)} placeholder="Search topics…"/><select aria-label="Filter by persona" value={persona} onChange={e => setPersona(e.target.value)}><option value="all">All personas</option>{['scientist', 'lawyer', 'doctor', 'economist', 'journalist', 'philosopher'].map(p => <option key={p}>{p}</option>)}</select><label className="date-filter">Since <input aria-label="Debates since date" type="date" value={date} onChange={e => setDate(e.target.value)}/></label></div><ErrorNotice message={remote.error} retry={remote.retry}/>{remote.loading ? <LoadingSkeleton count={4}/> : debates.length ? <div className="stack tight">{debates.map(d => <DebateCard key={d._id} debate={d} onSave={toggleBookmark} saved={data.bookmarks?.some(b => b._id === d._id)}/>)}</div> : <EmptyState title="No debates here just yet." description="Try another filter or start a conversation worth coming back to." action="Start a debate"/>}<p className="footnote">Showing up to 30 recent debates returned by your account. Bookmarks are saved in this browser. Individual debate deletion is not supported by the current API.</p></>;
+}

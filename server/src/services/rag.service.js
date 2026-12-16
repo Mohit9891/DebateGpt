@@ -1,5 +1,7 @@
 import { Knowledge } from "../models/Knowledge.js";
 import { embedText } from "./embedding.service.js";
+import { logger } from "../utils/logger.js";
+import { contentWords } from "../utils/textUtils.js";
 
 const PERSONA_DOMAINS = {
   lawyer: ["law", "general"],
@@ -10,51 +12,64 @@ const PERSONA_DOMAINS = {
   journalist: ["general"],
 };
 
-function toSources(docs) {
-  return docs.map((r) => ({
-    chunk: r.chunk,
-    source: r.source,
-    sourceUrl: r.sourceUrl,
-    score: r.score ?? 1,
-  }));
-}
-
-const STOPWORDS = new Set([
-  "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her",
-  "was", "one", "our", "out", "has", "have", "will", "would", "there", "their",
-  "what", "about", "which", "when", "make", "like", "into", "than", "them",
-  "then", "some", "could", "should", "shall", "with", "that", "this", "from",
-  "they", "been", "were", "being", "also", "more", "very", "just", "over",
-  "such", "only", "other", "again", "once", "here", "there", "when", "where",
-  "why", "how", "because", "until", "while", "during", "before", "after",
-]);
+// Minimum Atlas vectorSearchScore (cosine, normalized 0-1) for a chunk to be usable.
+// Below this, results are "top-3 but irrelevant" — better to try keyword fallback
+// or return nothing than to feed the LLM garbage and let it cite it.
+// Default 0.35 works for BOTH active engines (hash fallback scores ~0.4-0.7 on
+// related text, MiniLM ~0.55-0.85); override with RAG_SCORE_THRESHOLD env.
+const SCORE_THRESHOLD = Number(process.env.RAG_SCORE_THRESHOLD ?? "0.35");
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function contentWords(text) {
-  return (text || "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 3 && !STOPWORDS.has(w));
+function toSources(docs) {
+  return docs.map((r) => ({
+    chunk: r.chunk,
+    topic: r.topic,
+    source: r.source,
+    sourceUrl: r.sourceUrl,
+    score: r.score ?? 1,
+    embeddingModel: r.embeddingModel,
+  }));
 }
 
+/**
+ * Tier 2 — indexed keyword fallback.
+ * Queries the per-chunk `keywords[]` field (indexed) built at ingest; legacy docs
+ * that predate the field fall back to a bounded regex scan over `chunk`.
+ * Relevance is scored by DISTINCT topic words matched — requiring >= 2 (>= 1 if
+ * the topic is a single word) is what killed the stopword false-citation bug.
+ */
 async function keywordFallback({ topic, allowedDomains, topK }) {
-  const words = [...new Set(contentWords(topic))].slice(0, 6);
+  const words = contentWords(topic, { dedupe: true, cap: 6 });
   // No meaningful keywords → honest miss beats false citation
   if (!words.length) return [];
 
-  const orClauses = words.map((w) => ({ chunk: new RegExp(`\\b${esc(w)}\\b`, "i") }));
-  const findIn = async (domainFilter) => {
-    const q = domainFilter ? { domain: { $in: domainFilter }, $or: orClauses } : { $or: orClauses };
-    return Knowledge.find(q).limit(topK * 5).lean();
-  };
-
-  let candidates = await findIn(allowedDomains);
-  if (!candidates.length) candidates = await findIn(null);
-
-  // Score by number of distinct content words matched; require >= 2 (or >= 1 if topic has only 1)
   const minMatches = words.length >= 2 ? 2 : 1;
-  const scored = candidates
+
+  const domainFilter = allowedDomains ? { domain: { $in: allowedDomains } } : {};
+
+  // 1. Fast path: indexed keywords field (new ingest)
+  const indexedQuery = domainFilter.domain
+    ? { ...domainFilter, keywords: { $in: words } }
+    : { keywords: { $in: words } };
+  const indexedHits = await Knowledge.find(indexedQuery).limit(topK * 5).lean();
+
+  // 2. Legacy path: docs without keywords — bounded regex scan
+  const legacyQuery = {
+    $or: [
+      { keywords: { $exists: false } },
+      { keywords: { $size: 0 } },
+    ],
+    $and: [{ $or: words.map((w) => ({ chunk: new RegExp(`\\b${esc(w)}\\b`, "i") })) }],
+    ...(domainFilter.domain ? { domain: domainFilter.domain } : {}),
+  };
+  const legacyHits = await Knowledge.find(legacyQuery).limit(topK * 5).lean();
+
+  // Merge + dedupe by _id, then score by number of distinct words matched
+  const candidates = new Map();
+  for (const d of [...indexedHits, ...legacyHits]) candidates.set(String(d._id), d);
+
+  const scored = [...candidates.values()]
     .map((d) => {
       const text = `${d.topic} ${d.chunk}`.toLowerCase();
       const hits = words.filter((w) => text.includes(w)).length;
@@ -68,13 +83,16 @@ async function keywordFallback({ topic, allowedDomains, topK }) {
   return toSources(scored);
 }
 
-export async function retrieveContext({ topic, personalityId, userMessage, topK = 3 }) {
-  const allowedDomains = PERSONA_DOMAINS[personalityId] || ["general"];
-  try {
-    const query = `${topic}: ${userMessage}`.slice(0, 500);
-    const queryEmbedding = await embedText(query);
+/**
+ * Tier 1 — vector search. Returns { sources, tier: "vector" } when a chunk
+ * clears SCORE_THRESHOLD, otherwise { sources: [], tier } so the caller falls back.
+ */
+async function vectorSearch({ query, allowedDomains, topK }) {
+  const queryEmbedding = await embedText(query);
 
-    const results = await Knowledge.aggregate([
+  let results;
+  try {
+    results = await Knowledge.aggregate([
       {
         $vectorSearch: {
           index: "vector_index",
@@ -88,22 +106,73 @@ export async function retrieveContext({ topic, personalityId, userMessage, topK 
       {
         $project: {
           chunk: 1,
+          topic: 1,
           source: 1,
           sourceUrl: 1,
+          embeddingModel: 1,
           score: { $meta: "vectorSearchScore" },
         },
       },
     ]);
-
-    if (results.length) return toSources(results);
-    console.warn("[RAG] vector returned 0, trying keyword fallback");
-    return await keywordFallback({ topic, allowedDomains, topK });
   } catch (err) {
-    console.warn("[RAG] Retrieval failed, trying keyword fallback:", err.message?.slice(0, 150));
-    try {
-      return await keywordFallback({ topic, allowedDomains, topK });
-    } catch {
-      return [];
-    }
+    return { results: null, error: err };
   }
+
+  const passed = (results || []).filter((r) => (r.score ?? 0) >= SCORE_THRESHOLD);
+  return { results: passed, error: null };
+}
+
+export async function retrieveContext({ topic, personalityId, userMessage, topK = 3 }) {
+  const startedAt = Date.now();
+  const allowedDomains = PERSONA_DOMAINS[personalityId] || ["general"];
+  const query = `${topic}: ${userMessage}`.slice(0, 500);
+
+  // Tier 1 — vector search (any throw → keyword; empty/low-score → keyword)
+  const { results, error } = await vectorSearch({ query, allowedDomains, topK });
+  let tier;
+  let sources;
+
+  if (error) {
+    tier = "keyword"; // vector failed outright
+  } else if (results.length) {
+    tier = "vector";
+  } else {
+    tier = "keyword"; // vector empty or all below threshold
+  }
+
+  // Tier 2 — keyword fallback; Tier 3 — total failure → [] (honest miss)
+  if (tier === "keyword") {
+    try {
+      sources = await keywordFallback({ topic, allowedDomains, topK });
+    } catch (err) {
+      logger.error({ event: "rag.keyword_failed", err: err.message?.slice(0, 150) });
+      sources = [];
+      tier = "none";
+    }
+  } else {
+    sources = toSources(results);
+  }
+
+  const topScore = sources[0]?.score ?? 0;
+  if (tier !== "vector") {
+    // Fallback fired — in production this is the signal retrieval is degrading
+    // (bad embeddings, threshold too high, or knowledge gap). Never silent.
+    logger.warn({
+      event: "rag.fallback_fired",
+      reason: error ? `vector_error: ${error.message?.slice(0, 100)}` : "empty_or_below_threshold",
+      tier,
+      sourcesFound: sources.length,
+    });
+  }
+  logger.info({
+    event: "rag.retrieve",
+    tier,
+    sourcesCount: sources.length,
+    topScore: Number(topScore.toFixed(3)),
+    threshold: SCORE_THRESHOLD,
+    domains: allowedDomains.join(","),
+    latencyMs: Date.now() - startedAt,
+  });
+
+  return sources;
 }
