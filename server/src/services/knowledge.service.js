@@ -33,8 +33,10 @@ function buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, e
     sourceUrl,
     embedding,
     personaRelevance,
-    chunkHash: chunkHash(chunk),
-    keywords: deriveKeywords(chunk),
+    // Scope deduplication to provenance, domain and engine. Identical passages
+    // in different sources must not erase each other's attribution.
+    chunkHash: chunkHash(JSON.stringify([domain, topic, source, sourceUrl || '', getEmbeddingModel(), chunk])),
+    keywords: deriveKeywords(`${topic} ${chunk}`, 0),
     embeddingModel: getEmbeddingModel(),
     ...suffix,
   };
@@ -45,13 +47,17 @@ function buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, e
  * blocks the duplicate. ordered:false lets the non-duplicates insert anyway.
  * Returns how many actually stored vs how many were skipped as duplicates.
  */
-async function insertDedupe(docs) {
+export async function insertDedupe(docs) {
+  // Validate before unordered insertion so invalid documents cannot be silently skipped.
+  await Promise.all(docs.map(doc => new Knowledge(doc).validate()));
   try {
     const stored = await Knowledge.insertMany(docs, { ordered: false });
     return { stored: stored.length, skipped: docs.length - stored.length };
   } catch (err) {
-    if (err.name === "MongoBulkWriteError" || err.code === 11000 || err.writeErrors?.length) {
-      const stored = err.result?.insertedDocs?.length ?? docs.length - (err.writeErrors?.length ?? 0);
+    const errors = err.writeErrors || [];
+    if (errors.length && errors.every(e => e.code === 11000) && !err.writeConcernErrors?.length && !err.result?.getWriteConcernError?.()) {
+      const stored = err.result?.insertedCount ?? err.insertedDocs?.length;
+      if (!Number.isInteger(stored)) throw err;
       logger.info({ event: "ingest.dedupe_skipped", duplicates: docs.length - stored });
       return { stored, skipped: docs.length - stored };
     }
@@ -60,6 +66,10 @@ async function insertDedupe(docs) {
 }
 
 export function chunkText(text, maxWords = MAX_WORDS, overlap = OVERLAP_WORDS) {
+  if (!Number.isInteger(maxWords) || !Number.isInteger(overlap) || maxWords <= 0 || overlap < 0 || overlap >= maxWords) {
+    throw new RangeError('Chunk overlap must be non-negative and smaller than chunk size');
+  }
+  if (!text.trim()) return [];
   const words = text.trim().split(/\s+/);
   if (words.length <= maxWords) return [text];
 
@@ -161,15 +171,15 @@ export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF doc
   try {
     const result = await parser.getText();
     const pages = (result.pages || [])
-      .map((p) => (p.text || "").replace(/\s+/g, " ").trim())
-      .filter(Boolean);
+      .map((p) => ({ num: p.num, text: (p.text || "").replace(/\s+/g, " ").trim() }))
+      .filter(p => p.text);
 
-    if (!pages.length) throw new Error("No extractable text found in PDF (scanned images are not supported)");
+    if (!pages.length) throw Object.assign(new Error("No extractable text found in PDF (scanned images are not supported)"), { status: 400 });
 
     // Chunk per-page, tagging each chunk with its page number in the source label
     const docs = [];
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
-      const pageText = pages[pageIndex];
+      const pageText = pages[pageIndex].text;
       const chunks = chunkText(pageText, 300, 50).filter((c) => c.trim().length > 80);
       if (!chunks.length) continue;
       const embeddings = await embedTexts(chunks);
@@ -179,7 +189,7 @@ export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF doc
             chunk,
             topic,
             domain,
-            source: pages.length > 1 ? `${source} (p.${pageIndex + 1})` : source,
+            source: `${source} (p.${pages[pageIndex].num})`,
             sourceUrl: sourceUrl || "",
             personaRelevance,
             embedding: embeddings[i],
@@ -188,7 +198,7 @@ export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF doc
       });
     }
 
-    if (!docs.length) throw new Error("Pages too short to chunk");
+    if (!docs.length) throw Object.assign(new Error("Pages too short to chunk"), { status: 400 });
     const { stored, skipped } = await insertDedupe(docs);
     return { chunks: stored, skipped, pages: result.total };
   } finally {

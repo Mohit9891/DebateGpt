@@ -18,10 +18,11 @@ app.use(pinoHttp({ autoLogging: false }));
 app.use(
   cors({
     origin: [env.CLIENT_URL, "http://localhost:5173", "http://localhost:3000", "https://debate-gpt-six.vercel.app"],
-    methods: ["GET", "POST"],
+    methods: ["GET", "POST", "DELETE"],
   })
 );
-app.use(express.json({ limit: "20kb" }));
+app.use('/api/knowledge/ingest', express.json({ limit: '1mb' }));
+app.use(express.json({ limit: "100kb" }));
 app.use(generalLimiter);
 
 app.get("/", (req, res) => res.json({ name: "DebateGPT API", health: "/api/health" }));

@@ -30,3 +30,9 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Session expired. Please login again.", loginRequired: true });
   }
 }
+
+export function requireAdmin(req, res, next) {
+  const admins = env.ADMIN_USER_IDS.split(',').map(id => id.trim()).filter(Boolean);
+  if (!req.user || !admins.includes(req.user.sub)) return res.status(403).json({ error: 'Administrator access required' });
+  next();
+}

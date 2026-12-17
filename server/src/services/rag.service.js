@@ -1,5 +1,6 @@
 import { Knowledge } from "../models/Knowledge.js";
-import { embedText } from "./embedding.service.js";
+import { embedText, getEmbeddingModel } from "./embedding.service.js";
+import { env } from '../config/env.js';
 import { logger } from "../utils/logger.js";
 import { contentWords } from "../utils/textUtils.js";
 
@@ -15,9 +16,10 @@ const PERSONA_DOMAINS = {
 // Minimum Atlas vectorSearchScore (cosine, normalized 0-1) for a chunk to be usable.
 // Below this, results are "top-3 but irrelevant" — better to try keyword fallback
 // or return nothing than to feed the LLM garbage and let it cite it.
-// Default 0.35 works for BOTH active engines (hash fallback scores ~0.4-0.7 on
-// related text, MiniLM ~0.55-0.85); override with RAG_SCORE_THRESHOLD env.
-const SCORE_THRESHOLD = Number(process.env.RAG_SCORE_THRESHOLD ?? "0.35");
+// Hash embeddings use keyword retrieval instead. Atlas cosine scores are
+// normalized, so 0.5 corresponds to zero cosine similarity, not strong relevance.
+// Starting value only: calibrate against a passage-labelled evaluation set.
+const SCORE_THRESHOLD = env.RAG_SCORE_THRESHOLD;
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -71,8 +73,8 @@ async function keywordFallback({ topic, allowedDomains, topK }) {
 
   const scored = [...candidates.values()]
     .map((d) => {
-      const text = `${d.topic} ${d.chunk}`.toLowerCase();
-      const hits = words.filter((w) => text.includes(w)).length;
+      const tokens = new Set(contentWords(`${d.topic} ${d.chunk}`));
+      const hits = words.filter((w) => tokens.has(w)).length;
       return { d, hits };
     })
     .filter((x) => x.hits >= minMatches)
@@ -88,10 +90,11 @@ async function keywordFallback({ topic, allowedDomains, topK }) {
  * clears SCORE_THRESHOLD, otherwise { sources: [], tier } so the caller falls back.
  */
 async function vectorSearch({ query, allowedDomains, topK }) {
-  const queryEmbedding = await embedText(query);
-
   let results;
   try {
+    const queryEmbedding = await embedText(query);
+    // Hash vectors are lexical, not semantic. Use explicit keyword matching.
+    if (getEmbeddingModel() !== 'minilm') return { results: [], error: null };
     results = await Knowledge.aggregate([
       {
         $vectorSearch: {
@@ -118,7 +121,7 @@ async function vectorSearch({ query, allowedDomains, topK }) {
     return { results: null, error: err };
   }
 
-  const passed = (results || []).filter((r) => (r.score ?? 0) >= SCORE_THRESHOLD);
+  const passed = (results || []).filter((r) => r.embeddingModel === getEmbeddingModel() && (r.score ?? 0) >= SCORE_THRESHOLD);
   return { results: passed, error: null };
 }
 
@@ -144,6 +147,8 @@ export async function retrieveContext({ topic, personalityId, userMessage, topK 
   if (tier === "keyword") {
     try {
       sources = await keywordFallback({ topic, allowedDomains, topK });
+      if (!sources.length) sources = await keywordFallback({ topic, allowedDomains: null, topK });
+      if (!sources.length) tier = 'none';
     } catch (err) {
       logger.error({ event: "rag.keyword_failed", err: err.message?.slice(0, 150) });
       sources = [];

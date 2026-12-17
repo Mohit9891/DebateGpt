@@ -8,6 +8,7 @@ import { signToken } from "../middleware/auth.js";
 import User from "../models/User.js";
 import Debate from "../models/Debate.js";
 import Feedback from "../models/Feedback.js";
+import { validSessionId } from '../middleware/debateAccess.js';
 
 const router = Router();
 const googleClient = new OAuth2Client(env.GOOGLE_CLIENT_ID);
@@ -43,7 +44,7 @@ router.post("/google", validate(googleSchema), async (req, res, next) => {
 
     // Hybrid: link guest debates/feedback from this browser to the account
     const sessionId = req.body.sessionId || req.header("X-Session-Id");
-    if (sessionId) {
+    if (validSessionId(sessionId)) {
       if (!user.sessionIds.includes(sessionId)) user.sessionIds.push(sessionId);
       await Debate.updateMany({ sessionId, userId: null }, { $set: { userId: user._id } });
       await user.save();

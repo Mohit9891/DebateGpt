@@ -11,6 +11,8 @@ import { createDebate, addUserMessage, getDebateWithMessages } from "../services
 import { buildSummaryStats } from "../services/summary.service.js";
 import { chatComplete } from "../services/groq.service.js";
 import { buildSystemPrompt } from "../services/prompt.service.js";
+import { requireDebateAccess, validSessionId } from '../middleware/debateAccess.js';
+import { PERSONALITIES } from '../config/personalities.js';
 
 const router = Router();
 
@@ -18,14 +20,14 @@ const router = Router();
 router.use(optionalAuth);
 
 const createSchema = z.object({
-  topic: z.string().min(5, "Topic min 5 chars").max(200),
-  openingArgument: z.string().min(10, "Argument min 10 chars").max(2000),
+  topic: z.string().trim().min(5, "Topic min 5 chars").max(200),
+  openingArgument: z.string().trim().min(10, "Argument min 10 chars").max(2000),
   stance: z.enum(["for", "against"]),
-  personalityId: z.string().min(2),
+  personalityId: z.enum(PERSONALITIES.map(p => p.id)),
 });
 
 const messageSchema = z.object({
-  content: z.string().min(1).max(2000),
+  content: z.string().trim().min(1).max(2000),
 });
 
 // True if the debate belongs to the logged-in user (directly or via linked guest session)
@@ -37,7 +39,10 @@ async function ownsDebate(user, debate) {
 }
 
 // PUBLIC: legacy stateless proxy (try-a-debate without login)
-router.post("/", aiLimiter, async (req, res, next) => {
+const legacySchema = createSchema.omit({ openingArgument: true }).partial().extend({
+  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(4000) })).min(1).max(100),
+});
+router.post("/", aiLimiter, validate(legacySchema), async (req, res, next) => {
   try {
     const { messages, topic, stance, personalityId } = req.body;
     if (!messages || !Array.isArray(messages)) return res.status(400).json({ error: "Invalid messages format." });
@@ -46,15 +51,16 @@ router.post("/", aiLimiter, async (req, res, next) => {
       stance: stance === "against" ? "against" : "for",
       personalityId: personalityId || "philosopher",
     });
-    const reply = await chatComplete({ system, messages });
+    const reply = await chatComplete({ system, messages: messages.slice(-20) });
     res.json({ reply });
   } catch (e) { next(e); }
 });
 
 // PUBLIC: create debate + first AI reply (stamps userId when logged in)
-router.post("/create", validate(createSchema), async (req, res, next) => {
+router.post("/create", aiLimiter, validate(createSchema), async (req, res, next) => {
   try {
-    const sessionId = req.header("X-Session-Id") || "anon";
+    const sessionId = req.header("X-Session-Id");
+    if (!validSessionId(sessionId)) return res.status(400).json({ error: 'A valid X-Session-Id UUID is required' });
     const result = await createDebate({ sessionId, userId: req.user?.sub || null, ...req.body });
     res.status(201).json(result);
   } catch (e) { next(e); }
@@ -65,6 +71,7 @@ router.get("/", requireAuth, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.json([]);
     const account = await User.findById(req.user.sub);
+    if (!account) return res.status(401).json({ error: 'Account not found', loginRequired: true });
     const sessionIds = account?.sessionIds || [];
     const debates = await Debate.find({
       $or: [{ userId: account?._id }, { sessionId: { $in: sessionIds } }],
@@ -74,7 +81,7 @@ router.get("/", requireAuth, async (req, res, next) => {
 });
 
 // PUBLIC: fetch transcript (needed mid-debate); summary/export stay protected
-router.get("/:id", async (req, res, next) => {
+router.get("/:id", requireDebateAccess, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.status(503).json({ error: "DB not configured. Set MONGO_URI." });
     const data = await getDebateWithMessages(req.params.id);
@@ -83,7 +90,7 @@ router.get("/:id", async (req, res, next) => {
 });
 
 // PUBLIC: continue debating without login
-router.post("/:id/messages", aiLimiter, validate(messageSchema), async (req, res, next) => {
+router.post("/:id/messages", requireDebateAccess, aiLimiter, validate(messageSchema), async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.status(503).json({ error: "DB not configured. Set MONGO_URI." });
     const result = await addUserMessage({ debateId: req.params.id, content: req.body.content });
@@ -92,7 +99,7 @@ router.post("/:id/messages", aiLimiter, validate(messageSchema), async (req, res
 });
 
 // PUBLIC: ending just marks status; reading the summary requires login
-router.post("/:id/end", async (req, res, next) => {
+router.post("/:id/end", requireDebateAccess, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.json({ ended: true, persisted: false });
     const debate = await Debate.findById(req.params.id);
@@ -104,7 +111,7 @@ router.post("/:id/end", async (req, res, next) => {
 });
 
 // LOGIN REQUIRED: argument summary
-router.get("/:id/summary", requireAuth, async (req, res, next) => {
+router.get("/:id/summary", requireAuth, requireDebateAccess, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.status(503).json({ error: "DB not configured. Set MONGO_URI." });
     const { debate, messages } = await getDebateWithMessages(req.params.id);
@@ -114,7 +121,7 @@ router.get("/:id/summary", requireAuth, async (req, res, next) => {
 });
 
 // LOGIN REQUIRED: export download
-router.get("/:id/export", requireAuth, async (req, res, next) => {
+router.get("/:id/export", requireAuth, requireDebateAccess, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.status(503).json({ error: "DB not configured." });
     const { debate, messages } = await getDebateWithMessages(req.params.id);

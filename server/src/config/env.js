@@ -11,8 +11,13 @@ const schema = z.object({
   GROQ_FALLBACK_MODEL: z.string().default("openai/gpt-oss-20b"),
   GOOGLE_CLIENT_ID: z.string().optional().default(""),
   JWT_SECRET: z.string().optional().default("dev-secret-change-me"),
+  ADMIN_USER_IDS: z.string().default(''),
+  RAG_SCORE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.75),
   CLIENT_URL: z.string().default("http://localhost:5173"),
 });
 
 export const env = schema.parse(process.env);
+if (process.env.NODE_ENV === 'production' && (env.JWT_SECRET === 'dev-secret-change-me' || env.JWT_SECRET.length < 32)) {
+  throw new Error('Set JWT_SECRET to a random secret of at least 32 characters in production.');
+}
 export const hasDB = () => Boolean(env.MONGO_URI && env.MONGO_URI.length > 10);

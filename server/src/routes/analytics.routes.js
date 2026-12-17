@@ -13,10 +13,11 @@ router.get("/", requireAuth, async (req, res, next) => {
   try {
     if (!isDBConnected()) return res.json({ debates: 0, messages: 0, avgRating: null, byPersonality: [] });
     const account = await User.findById(req.user.sub);
+    if (!account) return res.status(401).json({ error: 'Account not found', loginRequired: true });
     const sessionIds = account?.sessionIds || [];
     const match = { $or: [{ userId: account?._id }, { sessionId: { $in: sessionIds } }] };
 
-    const debates = await Debate.find(match);
+    const debates = await Debate.find(match).sort({ createdAt: -1 });
     const debateIds = debates.map((d) => d._id);
     const messageCount = debateIds.length ? await Message.countDocuments({ debateId: { $in: debateIds } }) : 0;
     const feedbackAgg = await Feedback.aggregate([

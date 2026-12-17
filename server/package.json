@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "eval:rag": "node scripts/eval-retrieval.mjs"
+    "eval:rag": "node scripts/eval-retrieval.mjs",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [],
   "author": "",

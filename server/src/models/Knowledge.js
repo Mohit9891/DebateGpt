@@ -41,7 +41,7 @@ const knowledgeSchema = new mongoose.Schema(
       type: [Number],
       required: true,
       validate: {
-        validator: (v) => Array.isArray(v) && v.length === 384,
+        validator: (v) => Array.isArray(v) && v.length === 384 && v.every(Number.isFinite),
         message: "Embedding must be a 384-dim vector (local all-MiniLM-L6-v384)",
       },
     },
@@ -60,7 +60,6 @@ const knowledgeSchema = new mongoose.Schema(
     // (same chunk → same hash → insert skipped, no duplicates on re-seeding)
     chunkHash: {
       type: String,
-      default: "",
     },
     // Indexed content-word list for fast keyword-fallback retrieval
     // (replaces slow regex $or scans over `chunk`)

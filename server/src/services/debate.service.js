@@ -5,8 +5,13 @@ import { chatComplete } from "./groq.service.js";
 import { retrieveContext } from "./rag.service.js";
 import { isDBConnected } from "../config/db.js";
 
+export async function recentHistory(debateId, content) {
+  const rows = await Message.find({ debateId }).sort({ createdAt: -1, _id: -1 }).limit(19);
+  return [...rows.reverse().map(m => ({ role: m.role, content: m.content })), { role: 'user', content }];
+}
+
 export async function createDebate({ sessionId, userId = null, topic, openingArgument, stance, personalityId }) {
-  const ragContext = await retrieveContext({ topic, personalityId, userMessage: openingArgument });
+  const ragContext = isDBConnected() ? await retrieveContext({ topic, personalityId, userMessage: openingArgument }) : [];
   const system = buildSystemPrompt({ topic, stance, personalityId, ragContext });
   const reply = await chatComplete({ system, messages: [{ role: "user", content: openingArgument }] });
 
@@ -25,15 +30,19 @@ export async function addUserMessage({ debateId, content }) {
     err.status = 404;
     throw err;
   }
-  await Message.create({ debateId: debate._id, role: "user", content });
-  const history = await Message.find({ debateId: debate._id }).sort({ createdAt: 1 }).limit(20);
+  // Read the latest messages, then restore chronological order. Include the new
+  // user turn explicitly; do not persist it if the provider request fails.
+  const history = await recentHistory(debate._id, content);
   const ragContext = await retrieveContext({ topic: debate.topic, personalityId: debate.personalityId, userMessage: content });
   const system = buildSystemPrompt({ topic: debate.topic, stance: debate.stance, personalityId: debate.personalityId, ragContext });
   const reply = await chatComplete({
     system,
-    messages: history.map((m) => ({ role: m.role, content: m.content })),
+    messages: history,
   });
-  await Message.create({ debateId: debate._id, role: "assistant", content: reply, sources: ragContext });
+  await Message.insertMany([
+    { debateId: debate._id, role: 'user', content },
+    { debateId: debate._id, role: 'assistant', content: reply, sources: ragContext },
+  ]);
   return { reply, sources: ragContext };
 }
 
