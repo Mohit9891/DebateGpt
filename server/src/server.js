@@ -6,4 +6,6 @@ const PORT = Number(env.PORT) || 5000;
 // Listen first so /api/health works even while Atlas is connecting
 app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`));
 // Connect in background — failures fall back to stateless mode
-connectDB();
+connectDB().then(async connected => {
+  if (connected) (await import('./services/jobs.js')).pollJobs();
+});

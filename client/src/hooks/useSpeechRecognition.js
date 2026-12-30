@@ -1,109 +1,103 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-const SpeechRecognitionCtor =
-  typeof window !== "undefined"
-    ? window.SpeechRecognition || window.webkitSpeechRecognition
-    : null;
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const errors = {
+  'not-allowed': 'Microphone permission denied. Allow microphone access in site settings or type your argument.',
+  'service-not-allowed': 'Speech recognition is blocked in this browser. You can still type.',
+  'no-speech': 'No speech detected. Check your microphone and try again.',
+  'audio-capture': 'Microphone unavailable. Check your input device and try again.',
+  'network': 'Dictation lost its connection. Check the draft before retrying.',
+  'language-not-supported': 'This speech service does not support the selected language.',
+};
 
-export function useSpeechRecognition({ lang = "en-US" } = {}) {
-  const [transcript, setTranscript] = useState("");
-  const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef(null);
-  const callbackRef = useRef(null);
-  const finalTextRef = useRef("");
+function detach(session, abort) {
+  clearTimeout(session.timeout);
+  clearTimeout(session.silence);
+  const { rec } = session;
+  rec.onstart = rec.onresult = rec.onerror = rec.onend = null;
+  if (abort) {
+    try { rec.abort(); } catch { /* Device already released. */ }
+  }
+}
 
-  const isSupported = Boolean(SpeechRecognitionCtor);
+export function useSpeechRecognition({ lang = 'en-US' } = {}) {
+  const current = useRef(null);
+  const [phase, setPhase] = useState('idle');
+  const [transcript, setTranscript] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => () => {
-    const rec = recognitionRef.current;
-    callbackRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try { rec.abort(); } catch { /* Already stopped. */ }
-    }
+    const session = current.current;
+    current.current = null;
+    if (session) detach(session, true);
   }, []);
 
-  const startListening = useCallback(
-    (onFinalTranscript) => {
-      if (!SpeechRecognitionCtor) return;
+  const startListening = useCallback((onDraft, handsFree = false) => {
+    if (!Recognition || current.current) return;
+    setError('');
+    setTranscript('');
+    let rec;
+    try { rec = new Recognition(); }
+    catch { setError('Could not open the microphone. You can still type.'); onDraft('', false); return; }
 
-      // Stop any existing instance
-      try { recognitionRef.current?.abort(); } catch { /* Already stopped. */ }
-
-      callbackRef.current = onFinalTranscript || null;
-      finalTextRef.current = "";
-
-      const recognition = new SpeechRecognitionCtor();
-      recognition.lang = lang;
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.maxAlternatives = 1;
-
-      recognition.onresult = (event) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const text = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTextRef.current = text;  // always keep the latest final
-            setTranscript(text);
-          } else {
-            interim += text;
-            setTranscript(interim);
-          }
-        }
-      };
-
-      recognition.onerror = (event) => {
-        console.warn("[STT] error:", event.error);
-        setIsListening(false);
-        recognitionRef.current = null;
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        recognitionRef.current = null;
-        // Fire the callback with whatever final transcript we have
-        const text = finalTextRef.current;
-        if (text && callbackRef.current) {
-          console.log("[STT] onend, firing callback:", text);
-          callbackRef.current(text);
-          callbackRef.current = null;
-        }
-      };
-
-      recognitionRef.current = recognition;
-      setTranscript("");
-      setIsListening(true);
-
-      try {
-        recognition.start();
-        console.log("[STT] started");
-      } catch (e) {
-        console.warn("[STT] start failed:", e);
-        setIsListening(false);
-        recognitionRef.current = null;
+    const session = { rec, text: '', stopping: false };
+    current.current = session;
+    const finish = (message = '', abort = false) => {
+      if (current.current !== session) return;
+      current.current = null;
+      detach(session, abort);
+      setPhase('idle');
+      setTranscript('');
+      setError(message);
+      // Preserve the last hypothesis as an editable draft even after a network error.
+      onDraft(session.text, !message && session.final === true);
+    };
+    session.finish = finish;
+    rec.lang = lang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onstart = () => {
+      if (current.current === session && !session.stopping) setPhase('listening');
+    };
+    session.stop = () => {
+      if (current.current !== session || session.stopping) return;
+      session.stopping = true;
+      clearTimeout(session.silence);
+      setPhase('stopping');
+      session.timeout = setTimeout(() => finish('Review the last words before sending.', true), 3000);
+      try { rec.stop(); }
+      catch { finish('Dictation ended. Review your draft.', true); }
+    };
+    rec.onresult = event => {
+      if (current.current !== session) return;
+      // Every event includes previous finals and the current replaceable interim tail.
+      session.text = Array.from(event.results, result => result[0].transcript.trim())
+        .filter(Boolean).join(' ');
+      setTranscript(session.text);
+      clearTimeout(session.silence);
+      session.final = Boolean(session.text) && Array.from(event.results).every(r => r.isFinal);
+      if (handsFree && session.final && !session.stopping) {
+        session.silence = setTimeout(session.stop, 1800);
       }
-    },
-    [lang]
-  );
+    };
+    rec.onerror = event => finish(errors[event.error] || 'Dictation interrupted. Review your draft and retry.', true);
+    rec.onend = () => finish(session.text ? '' : 'No speech captured. Try again or type your argument.');
+    setPhase('starting');
+    try { rec.start(); }
+    catch { finish('Could not start dictation. Check microphone access and try again.', true); }
+  }, [lang]);
 
-  const stopListening = useCallback(() => {
-    const rec = recognitionRef.current;
-    if (!rec) return;
-    console.log("[STT] stopListening called");
-    try {
-      rec.stop();
-    } catch { /* Already stopped. */ }
-    // onend will fire the callback
+  const stopListening = useCallback(() => current.current?.stop(), []);
+  const cancelListening = useCallback(() => {
+    const session = current.current;
+    if (!session) return;
+    current.current = null;
+    detach(session, true);
+    setPhase('idle');
+    setTranscript('');
+    return session.text;
   }, []);
 
-  return {
-    transcript,
-    isListening,
-    isSupported,
-    startListening,   // startListening(onFinalTranscript)
-    stopListening,
-  };
+  return { phase, error, transcript, isListening: phase !== 'idle',
+    isSupported: Boolean(Recognition), startListening, stopListening, cancelListening };
 }

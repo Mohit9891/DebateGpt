@@ -6,7 +6,7 @@ const messageSchema = new mongoose.Schema(
     role: { type: String, enum: ["user", "assistant"], required: true },
     content: { type: String, required: true, maxlength: 4000 },
     sources: {
-      type: [{ chunk: String, source: String, sourceUrl: String, score: Number }],
+      type: [{ citation: Number, chunkId: mongoose.Schema.Types.ObjectId, documentId: mongoose.Schema.Types.ObjectId, chunk: String, source: String, sourceUrl: String, score: Number }],
       default: [],
     },
   },

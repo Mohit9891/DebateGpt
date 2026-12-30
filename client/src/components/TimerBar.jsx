@@ -1,47 +1,22 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState } from 'react';
 
-export default function TimerBar({ duration, isRunning, onTimeUp, onTick }) {
+export default function TimerBar({ duration, onTimeUp, label = "Practice time remaining" }) {
   const [remaining, setRemaining] = useState(duration);
-  const intervalRef = useRef(null);
-
   useEffect(() => {
-    setRemaining(duration);
-  }, [duration]);
+    const deadline = performance.now() + duration * 1000;
+    const interval = setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+      setRemaining(seconds);
+      if (!seconds) {
+        clearInterval(interval);
+        onTimeUp();
+      }
+    }, 200);
+    return () => clearInterval(interval);
+  }, [duration, onTimeUp]);
 
-  useEffect(() => {
-    if (!isRunning || duration <= 0) {
-      clearInterval(intervalRef.current);
-      return;
-    }
-    setRemaining(duration);
-    intervalRef.current = setInterval(() => {
-      setRemaining((prev) => {
-        const next = prev - 1;
-        onTick?.(next);
-        if (next <= 0) {
-          clearInterval(intervalRef.current);
-          onTimeUp?.();
-          return 0;
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(intervalRef.current);
-  }, [isRunning, duration, onTimeUp, onTick]);
-
-  if (duration <= 0) return null;
-
-  const pct = Math.max(0, (remaining / duration) * 100);
-  const color = pct > 50 ? "#16a34a" : pct > 20 ? "#ca8a04" : "#dc2626";
-
-  return (
-    <div className="timer-bar-wrap">
-      <div className="timer-bar-track">
-        <div className="timer-bar-fill" style={{ width: `${pct}%`, background: color }} />
-      </div>
-      <span className="timer-bar-text" style={{ color }}>
-        {remaining}s
-      </span>
-    </div>
-  );
+  return <div className="timer-bar-wrap" role="timer" aria-label={label}>
+    <progress value={remaining} max={duration}/>
+    <span className="timer-bar-text">{remaining}s</span>
+  </div>;
 }

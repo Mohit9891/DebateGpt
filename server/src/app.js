@@ -11,17 +11,29 @@ import personalityRoutes from "./routes/personalities.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import analyticsRoutes from "./routes/analytics.routes.js";
 import knowledgeRoutes from "./routes/knowledge.routes.js";
+import workspaceRoutes from './routes/workspace.routes.js';
+import avatarRoutes from './routes/avatar.routes.js';
 
 const app = express();
-app.use(helmet());
+app.use(helmet({
+  crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+}));
 app.use(pinoHttp({ autoLogging: false }));
 app.use(
   cors({
-    origin: [env.CLIENT_URL, "http://localhost:5173", "http://localhost:3000", "https://debate-gpt-six.vercel.app"],
-    methods: ["GET", "POST", "DELETE"],
+    origin: [
+      "https://debategpt.in",
+      "https://www.debategpt.in",
+      "https://debate-gpt-six.vercel.app",
+      ...(process.env.NODE_ENV === "production"
+        ? (env.CLIENT_URL.startsWith("https://") ? [new URL(env.CLIENT_URL).origin] : [])
+        : [env.CLIENT_URL, "http://localhost:5173", "http://localhost:3000"]),
+    ],
+    methods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Session-Id", "Accept"],
   })
 );
-app.use('/api/knowledge/ingest', express.json({ limit: '1mb' }));
+app.use('/api/knowledge/ingest', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: "100kb" }));
 app.use(generalLimiter);
 
@@ -38,6 +50,8 @@ app.use("/api/feedback", feedbackRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/knowledge", knowledgeRoutes);
+app.use('/api/workspace', workspaceRoutes);
+app.use('/api/avatar', avatarRoutes);
 
 // Legacy single-shot route for the current frontend (POST /api/debate {messages, topic?, stance?, personalityId?})
 app.use("/api/debate", debateRoutes);

@@ -9,6 +9,13 @@ import User from "../models/User.js";
 import Debate from "../models/Debate.js";
 import Feedback from "../models/Feedback.js";
 import { validSessionId } from '../middleware/debateAccess.js';
+import { ownedDebates } from '../services/ownership.service.js';
+import { deleteAccount } from '../services/deletion.service.js';
+
+import Document from '../models/Document.js';
+import Message from '../models/Message.js';
+import CollectionItem from '../models/CollectionItem.js';
+import { Knowledge } from '../models/Knowledge.js';
 
 const router = Router();
 const googleClient = new OAuth2Client(env.GOOGLE_CLIENT_ID);
@@ -47,13 +54,14 @@ router.post("/google", validate(googleSchema), async (req, res, next) => {
     if (validSessionId(sessionId)) {
       if (!user.sessionIds.includes(sessionId)) user.sessionIds.push(sessionId);
       await Debate.updateMany({ sessionId, userId: null }, { $set: { userId: user._id } });
+      await Feedback.updateMany({ sessionId, ownerId: null }, { $set: { ownerId: user._id } });
       await user.save();
     } else {
       await user.save();
     }
 
     const token = signToken(user);
-    res.json({ token, user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar } });
+    res.json({ token, user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar, preferences: user.preferences } });
   } catch (e) {
     if (/wrong recipient|invalid/i.test(e.message || "")) return res.status(401).json({ error: "Google sign-in failed. Check OAuth Client ID." });
     next(e);
@@ -64,10 +72,36 @@ router.get("/me", requireAuth, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.sub);
     if (!user) return res.status(404).json({ error: "User not found" });
-    const debateCount = await Debate.countDocuments({ $or: [{ userId: user._id }, { sessionId: { $in: user.sessionIds } }] });
-    const feedbackCount = await Feedback.countDocuments({ sessionId: { $in: user.sessionIds } });
-    res.json({ user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar }, stats: { debateCount, feedbackCount } });
+    const debateCount = await Debate.countDocuments(ownedDebates(user));
+    const feedbackCount = await Feedback.countDocuments({ $or: [{ ownerId: user._id }, { ownerId: null, sessionId: { $in: user.sessionIds } }] });
+    res.json({ user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar, preferences: user.preferences }, stats: { debateCount, feedbackCount } });
   } catch (e) { next(e); }
 });
 
 export default router;
+
+router.delete('/me', requireAuth, validate(z.object({ confirmation: z.literal('DELETE') })), async (req, res, next) => {
+  try { await deleteAccount(req.user.sub); res.json({ deleted: true }); }
+  catch (error) { next(error); }
+});
+
+router.post('/preferences', requireAuth, validate(z.object({
+  reducedMotion: z.boolean(), voiceMode: z.boolean(),
+})), async (req, res) => {
+  const user = await User.findByIdAndUpdate(req.user.sub, { $set: { preferences: req.body } }, { returnDocument: 'after' });
+  if (!user) return res.sendStatus(401);
+  res.json(user.preferences);
+});
+
+router.get('/export', requireAuth, async (req, res) => {
+  const { name, email, preferences, createdAt, _id: ownerId } = req.account;
+  const debates = await Debate.find(ownedDebates(req.account)).select('-turnToken -turnLeaseUntil -sessionId +coaching').lean();
+  const messages = await Message.find({ debateId: { $in: debates.map(d => d._id) } }).sort({ createdAt: 1, _id: 1 }).lean();
+  const documents = await Document.find({ ownerId }).lean();
+  const passages = await Knowledge.find({ ownerId }).select('-embedding -chunkHash -keywords').lean();
+  const saved = await CollectionItem.find({ ownerId }).lean();
+  const feedback = await Feedback.find({ $or: [{ ownerId }, { ownerId: null, sessionId: { $in: req.account.sessionIds } }] }).select('-sessionId').lean();
+  res.set('Cache-Control', 'no-store').json({
+    profile: { name, email, preferences, createdAt, personas: req.account.personas }, debates, messages, documents, passages, saved, feedback,
+  });
+});

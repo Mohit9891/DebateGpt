@@ -2,6 +2,9 @@ import mongoose from "mongoose";
 
 const knowledgeSchema = new mongoose.Schema(
   {
+    ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+    documentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Document', index: true },
+    visibility: { type: String, enum: ['private', 'public'], default: 'private' },
     chunk: {
       type: String,
       required: true,
@@ -78,7 +81,10 @@ const knowledgeSchema = new mongoose.Schema(
 );
 
 knowledgeSchema.index({ topic: 1, domain: 1 });
+knowledgeSchema.index({ ownerId: 1, documentId: 1 });
 knowledgeSchema.index({ domain: 1, personaRelevance: 1 });
+knowledgeSchema.index({ documentId: 1, keywords: 1 });
+knowledgeSchema.index({ keywords: 1 });
 knowledgeSchema.index({ domain: 1, keywords: 1 });
 knowledgeSchema.index({ chunkHash: 1 }, { unique: true, sparse: true });
 

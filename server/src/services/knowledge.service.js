@@ -3,6 +3,8 @@ import { embedTexts, getEmbeddingModel } from "./embedding.service.js";
 import { PDFParse } from "pdf-parse";
 import { chunkHash, deriveKeywords } from "../utils/textUtils.js";
 import { logger } from "../utils/logger.js";
+import { storeDocumentChunks } from './document.service.js';
+import { knowledgeScope } from './ownership.service.js';
 
 const MAX_WORDS = 400;
 const OVERLAP_WORDS = 50;
@@ -88,19 +90,20 @@ export function chunkText(text, maxWords = MAX_WORDS, overlap = OVERLAP_WORDS) {
   return chunks;
 }
 
-export async function ingestDocument({ text, topic, domain, source, sourceUrl, personaRelevance = [] }) {
+export async function ingestDocument({ text, topic, domain, source, sourceUrl, personaRelevance = [], ownerId, documentId, visibility = 'private' }) {
   const chunks = chunkText(text);
   const embeddings = await embedTexts(chunks);
 
   const docs = chunks.map((chunk, i) =>
-    buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, embedding: embeddings[i] })
+    buildDoc({ chunk, topic, domain, source, sourceUrl, personaRelevance, embedding: embeddings[i] }, { ownerId, documentId, visibility, chunkHash: chunkHash(`${documentId}:${i}:${chunk}`) })
   );
 
+  if (documentId) return storeDocumentChunks(docs, { ownerId, documentId, visibility });
   const { stored, skipped } = await insertDedupe(docs);
   return { chunks: stored, skipped };
 }
 
-export async function seedFromWikipedia({ topic, domain, personaRelevance = [] }) {
+export async function seedFromWikipedia({ topic, domain, personaRelevance = [], ...context }) {
   const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`;
   const response = await fetchRetry(url);
   if (!response.ok) throw new Error(`Wikipedia fetch failed: ${response.status}`);
@@ -111,6 +114,7 @@ export async function seedFromWikipedia({ topic, domain, personaRelevance = [] }
 
   return ingestDocument({
     text,
+    ...context,
     topic,
     domain,
     source: "Wikipedia",
@@ -141,15 +145,18 @@ export async function seedFromUrl({ url, domain, topic, personaRelevance = [] })
   });
 }
 
-export async function getKnowledgeStats() {
-  const total = await Knowledge.countDocuments();
+export async function getKnowledgeStats(userId) {
+  const scope = knowledgeScope(userId);
+  const total = await Knowledge.countDocuments(scope);
   const byDomain = await Knowledge.aggregate([
+    { $match: scope },
     { $group: { _id: "$domain", count: { $sum: 1 } } },
     { $sort: { count: -1 } },
   ]);
   // Which embedding engines produced the stored vectors — a mixed split is the
   // signal that a re-embed is due (e.g. old hash vectors alongside new minilm ones).
   const byEmbeddingModel = await Knowledge.aggregate([
+    { $match: scope },
     { $group: { _id: "$embeddingModel", count: { $sum: 1 } } },
     { $sort: { count: -1 } },
   ]);
@@ -166,21 +173,22 @@ export async function purgeKnowledge({ domain = null } = {}) {
 
 // PDF ingestion: extract per-page text → chunk → embed → store
 // Source label: who wrote/provided the PDF (e.g. "WHO Report 2024")
-export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF document", sourceUrl = "", personaRelevance = [] }) {
+export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF document", sourceUrl = "", personaRelevance = [], ownerId, documentId, visibility = 'private' }) {
   const parser = new PDFParse({ data: buffer });
   try {
     const result = await parser.getText();
     const pages = (result.pages || [])
-      .map((p) => ({ num: p.num, text: (p.text || "").replace(/\s+/g, " ").trim() }))
-      .filter(p => p.text);
-
-    if (!pages.length) throw Object.assign(new Error("No extractable text found in PDF (scanned images are not supported)"), { status: 400 });
+      .map((p) => ({ num: p.num, text: (p.text || "").replace(/\s+/g, " ").trim() }));
+    if (pages.some(page => page.text.length < 25)) {
+      const { recoverScans } = await import('./ocr.js');
+      await recoverScans(parser, pages);
+    }
 
     // Chunk per-page, tagging each chunk with its page number in the source label
     const docs = [];
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
       const pageText = pages[pageIndex].text;
-      const chunks = chunkText(pageText, 300, 50).filter((c) => c.trim().length > 80);
+      const chunks = chunkText(pageText, 300, 50).filter((c) => c.trim().length >= 25);
       if (!chunks.length) continue;
       const embeddings = await embedTexts(chunks);
       chunks.forEach((chunk, i) => {
@@ -189,16 +197,17 @@ export async function ingestPdfBuffer({ buffer, topic, domain, source = "PDF doc
             chunk,
             topic,
             domain,
-            source: `${source} (p.${pages[pageIndex].num})`,
+            source: `${source} (p.${pages[pageIndex].num})${pages[pageIndex].ocr ? " [OCR]" : ""}`,
             sourceUrl: sourceUrl || "",
             personaRelevance,
             embedding: embeddings[i],
-          })
+          }, { ownerId, documentId, visibility, chunkHash: chunkHash(`${documentId}:${pages[pageIndex].num}:${i}:${chunk}`) })
         );
       });
     }
 
     if (!docs.length) throw Object.assign(new Error("Pages too short to chunk"), { status: 400 });
+    if (documentId) return storeDocumentChunks(docs, { ownerId, documentId, visibility }, result.total);
     const { stored, skipped } = await insertDedupe(docs);
     return { chunks: stored, skipped, pages: result.total };
   } finally {

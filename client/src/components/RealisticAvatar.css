@@ -1,0 +1,7 @@
+.realistic-controls { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border, #ded8e8); border-radius: 14px; }
+.realistic-media { position: relative; width: min(100%, 400px); aspect-ratio: 4 / 3; border-radius: 16px; overflow: hidden; background: #19151f; }
+.realistic-media[hidden] { display: none; }
+.realistic-media video { width: 100%; height: 100%; object-fit: contain; }
+.realistic-placeholder { display: grid; gap: 8px; place-items: center; min-height: 220px; width: 100%; padding: 28px; border-radius: 16px; background: #19151f; color: #fff; text-align: center; }
+.realistic-placeholder small { max-width: 310px; line-height: 1.5; color: #d8cfe5; }
+.realistic-label { position: absolute; bottom: 10px; left: 10px; padding: 5px 9px; border-radius: 6px; background: #19151fe6; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .06em; }

@@ -6,6 +6,7 @@ let loading = null;
 let activeModel = "none";
 
 async function getExtractor() {
+  if (process.env.EMBEDDING_MODE === 'offline') return null;
   if (extractor || localFailed) return extractor;
   if (!loading) loading = loadExtractor();
   return loading;

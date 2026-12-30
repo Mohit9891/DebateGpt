@@ -8,3 +8,8 @@ export const PERSONALITIES = [
   { id: "economist", emoji: "📊", name: "Economist", description: "Frames every issue through economics and incentives" },
   { id: "journalist", emoji: "📰", name: "Journalist", description: "Probes with sharp questions and seeks the truth" },
 ];
+
+export function customOpponents(profiles = []) {
+  return profiles.map(p => ({ ...p, id: 'custom-' + p._id,
+    description: [p.tone, p.expertise, p.style].join(' / ') }));
+}

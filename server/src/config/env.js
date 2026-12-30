@@ -14,6 +14,16 @@ const schema = z.object({
   ADMIN_USER_IDS: z.string().default(''),
   RAG_SCORE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.75),
   CLIENT_URL: z.string().default("http://localhost:5173"),
+  DID_API_KEY: z.string().default(''),
+  DID_AGENT_ID: z.string().default(''),
+  DID_PERSONA_AGENTS: z.string().default('{}').transform((value, ctx) => {
+    try {
+      return z.record(z.string(), z.string().min(1)).parse(JSON.parse(value));
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'DID_PERSONA_AGENTS must be a JSON object mapping persona IDs to D-ID agent IDs' });
+      return z.NEVER;
+    }
+  }),
 });
 
 export const env = schema.parse(process.env);
